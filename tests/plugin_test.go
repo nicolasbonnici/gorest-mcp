@@ -1,15 +1,23 @@
 package tests
 
 import (
+	"context"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/nicolasbonnici/gorest-mcp"
+	"github.com/nicolasbonnici/gorest-mcp/middleware"
+	"github.com/nicolasbonnici/gorest/config"
+	"github.com/nicolasbonnici/gorest/databasetest"
+	gorestplugin "github.com/nicolasbonnici/gorest/plugin"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestPluginName verifies the plugin name is correct
 func TestPluginName(t *testing.T) {
-	plugin := &mcp.Plugin{}
+	plugin := &mcp.MCPPlugin{}
 	assert.Equal(t, "mcp", plugin.Name())
 }
 
@@ -168,4 +176,40 @@ func TestParseConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The loader injects the host's *config.Config under "config". Before v0.8 the
+// plugin parsed that key as its own settings and failed on every host.
+func TestInitializeThroughTheLoaderShape(t *testing.T) {
+	p := mcp.NewPlugin()
+	err := p.Initialize(map[string]any{
+		gorestplugin.ConfigKeyDatabase:  &databasetest.Fake{},
+		gorestplugin.ConfigKeyAppConfig: &config.Config{},
+		"log_level":                     "debug",
+		"rate_limit":                    map[string]any{"enabled": true, "requests_per_minute": 30, "burst": 5},
+	})
+	require.NoError(t, err)
+	require.NoError(t, p.(gorestplugin.Closer).Close(context.Background()))
+}
+
+func TestInitializeRejectsWrongTypes(t *testing.T) {
+	p := mcp.NewPlugin()
+	err := p.Initialize(map[string]any{
+		gorestplugin.ConfigKeyDatabase: &databasetest.Fake{},
+		"rate_limit":                   map[string]any{"burst": "ten"},
+	})
+	assert.Error(t, err)
+}
+
+func TestRateLimiterCleanupStopsWithContext(t *testing.T) {
+	before := runtime.NumGoroutine()
+	ctx, cancel := context.WithCancel(context.Background())
+	middleware.NewRateLimiter(60, 10).StartCleanupRoutine(ctx, time.Hour)
+	cancel()
+
+	deadline := time.Now().Add(time.Second)
+	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	assert.LessOrEqual(t, runtime.NumGoroutine(), before, "cleanup goroutine must exit on cancel")
 }
