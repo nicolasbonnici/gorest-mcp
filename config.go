@@ -31,7 +31,15 @@ type SSEConfig struct {
 
 // DefaultConfig returns the default MCP plugin configuration
 func DefaultConfig() *Config {
-	return &Config{
+	c := &Config{}
+	c.SetDefaults()
+	return c
+}
+
+// SetDefaults is called by plugin.DecodeConfig before the host's values are
+// decoded over it.
+func (c *Config) SetDefaults() {
+	*c = Config{
 		Enabled:           true,
 		EnabledOperations: []string{"crud", "schema"},
 		RateLimit: RateLimitConfig{
@@ -49,7 +57,11 @@ func DefaultConfig() *Config {
 	}
 }
 
-// ParseConfig parses configuration from various formats
+// ParseConfig parses configuration from various formats.
+//
+// Deprecated: Initialize decodes through plugin.DecodeConfig. ParseConfig read
+// the "config" key, which the loader fills with the host's *config.Config, so
+// the plugin failed to initialize whenever a host loaded it.
 func ParseConfig(cfg interface{}) (*Config, error) {
 	if cfg == nil {
 		return DefaultConfig(), nil

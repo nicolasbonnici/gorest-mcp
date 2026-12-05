@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -59,12 +60,20 @@ func (rl *RateLimiter) Cleanup() {
 	}
 }
 
-// StartCleanupRoutine starts a background goroutine to cleanup inactive limiters
-func (rl *RateLimiter) StartCleanupRoutine(interval time.Duration) {
+// StartCleanupRoutine clears the limiters every interval until ctx is done.
+// It used to run forever with no way to stop its ticker, leaking a goroutine
+// for every plugin instance.
+func (rl *RateLimiter) StartCleanupRoutine(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	go func() {
-		for range ticker.C {
-			rl.Cleanup()
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				rl.Cleanup()
+			}
 		}
 	}()
 }
